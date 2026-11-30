@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>備份管理</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#1b1f24;--mute:#667085;--line:#e4e7ec;--acc:#2563eb;--ok:#16a34a;--warn:#d97706;--err:#dc2626}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a21;--fg:#e6e8eb;--mute:#98a2b3;--line:#2a2f3a;--acc:#60a5fa;--ok:#4ade80;--warn:#fbbf24;--err:#f87171}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"PingFang TC","Microsoft JhengHei",sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0}
+header h1{font-size:17px;margin:0;flex:1}
+nav{display:flex;gap:4px;padding:10px 20px;flex-wrap:wrap}
+nav button{background:none;border:0;padding:6px 12px;border-radius:8px;color:var(--mute);cursor:pointer;font:inherit}
+nav button.on{background:var(--card);color:var(--fg);box-shadow:0 0 0 1px var(--line)}
+main{padding:0 20px 40px;max-width:1000px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+h2{font-size:15px;margin:0 0 10px}.mute{color:var(--mute)}.small{font-size:12px}
+.btn{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:7px 14px;cursor:pointer;font:inherit}
+.btn.sec{background:none;color:var(--acc);box-shadow:inset 0 0 0 1px var(--line)}
+.btn:disabled{opacity:.5;cursor:default}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:var(--mute)}
+.ok{background:var(--ok)}.warning{background:var(--warn)}.error{background:var(--err)}.running{background:var(--acc);animation:p 1s infinite alternate}
+@keyframes p{to{opacity:.3}}
+label{display:block;margin:8px 0 3px;color:var(--mute);font-size:12px}
+input,select{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row>*{flex:1;min-width:120px}
+.chk{display:flex;align-items:center;gap:6px;margin:4px 0;color:var(--fg);font-size:14px}.chk input{width:auto}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+pre{background:var(--bg);padding:12px;border-radius:8px;overflow:auto;max-height:480px;font-size:12px;white-space:pre-wrap}
+.banner{padding:10px 14px;border-radius:10px;margin-bottom:14px;border:1px solid var(--warn);color:var(--warn)}
+.hide{display:none}
+</style>
+</head>
+<body>
+<header><h1>🗄️ 備份管理</h1><span id="hdr" class="mute small"></span>
+<button class="btn" id="runAll" onclick="run()">立即備份全部</button></header>
+<nav id="nav"></nav>
+<main>
+<div id="banners"></div>
+
+<section data-tab="總覽">
+  <div class="card"><h2>上次執行</h2><div id="last"></div></div>
+  <div class="grid" id="srcCards"></div>
+  <div class="card"><h2>claude.ai 對話匯出（手動）</h2>
+    <p class="mute small">Team 管理員：到 claude.ai 的組織設定（Data and privacy）匯出整個組織的對話；個人：Settings → Privacy → Export data。下載的 zip 從這裡加入，下次備份就會一起寫入硬碟。</p>
+    <input type="file" id="exportFile" accept=".zip,.json"><div id="exports" class="small mute"></div></div>
+</section>
+
+<section data-tab="設定" class="hide">
+  <div class="card"><h2>排程</h2>
+    <label class="chk"><input type="checkbox" id="s_enabled"> 啟用自動排程</label>
+    <div class="row">
+      <div><label>頻率</label><select id="s_frequency"><option value="daily">每天</option><option value="weekly">每週</option><option value="monthly">每月</option></select></div>
+      <div id="wdBox"><label>星期</label><select id="s_weekday">
+        <option value="0">日</option><option value="1">一</option><option value="2">二</option><option value="3">三</option><option value="4">四</option><option value="5">五</option><option value="6">六</option></select></div>
+      <div id="dayBox"><label>日期（1–28）</label><input type="number" id="s_day" min="1" max="28"></div>
+      <div><label>時</label><input type="number" id="s_hour" min="0" max="23"></div>
+      <div><label>分</label><input type="number" id="s_minute" min="0" max="59"></div>
+    </div></div>
+  <div class="card"><h2>硬碟與保留</h2>
+    <label>備份硬碟路徑（Mac 例：/Volumes/BackupDisk；Windows 例：E:\）</label><input id="c_disk">
+    <label>暫存資料夾</label><input id="c_staging">
+    <div class="row"><div><label>保留每週版本數</label><input type="number" id="r_weekly" min="1"></div>
+      <div><label>保留每月版本數</label><input type="number" id="r_monthly" min="0"></div>
+      <div><label>提醒匯出 claude.ai（天）</label><input type="number" id="c_remind" min="1"></div></div></div>
+  <div class="card"><h2>風險控管</h2>
+    <label>第二份備份位置（每行一個；可填另一顆硬碟，或 Google Drive 電腦版的同步資料夾）</label>
+    <textarea id="c_extra" rows="2" style="width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit" placeholder="例：/Volumes/BackupDisk2　或　G:\我的雲端硬碟\Backup"></textarea>
+    <label class="chk"><input type="checkbox" id="c_secrets"> 把備份用的唯讀 token 一起加密放進備份（新電腦只需記住 restic 密碼就能全部恢復）</label>
+    <p class="mute small">硬碟請格式化為 <b>exFAT</b>，Mac 與 Windows 才都能讀寫（APFS 在 Windows 讀不到、NTFS 在 Mac 無法寫入）。</p></div>
+  <div class="card"><h2>Claude Code</h2><label class="chk"><input type="checkbox" id="claude_en"> 備份這台電腦的 ~/.claude</label></div>
+  <div class="card"><h2>GitHub</h2>
+    <label class="chk"><input type="checkbox" id="gh_en"> 啟用</label>
+    <div class="row"><div><label>GitHub 帳號</label><input id="gh_user"></div>
+      <div><label>Token 類型</label><select id="gh_type"><option value="fine">Fine-grained</option><option value="classic">Classic</option></select></div></div>
+    <label>Organization（逗號分隔）</label><input id="gh_orgs" placeholder="my-org, other-org"></div>
+  <div class="card"><h2>Cloudflare</h2>
+    <label class="chk"><input type="checkbox" id="cf_en"> 啟用</label>
+    <label>Account ID</label><input id="cf_acct">
+    <label>服務</label><div id="cf_svcs" class="row"></div></div>
+  <button class="btn" onclick="saveCfg()">儲存設定</button> <span id="saveMsg" class="mute small"></span>
+</section>
+
+<section data-tab="密鑰" class="hide">
+  <div class="card"><h2>密鑰</h2>
+    <p class="mute small">存在系統安全儲存（Mac 鑰匙圈 / Windows 認證管理員），不會寫進任何檔案，也不會顯示回來。<b>restic 密碼請另外存進密碼管理器，遺失就無法還原。</b></p>
+    <table id="secTable"></table></div>
+</section>
+
+<section data-tab="備份版本" class="hide">
+  <div class="card"><h2>硬碟上的備份版本</h2><button class="btn sec" onclick="loadSnaps()">重新整理</button>
+    <div id="snaps" class="small" style="margin-top:10px"></div></div>
+  <div class="card"><h2>還原</h2>
+    <div class="row"><div><label>版本 ID（或 latest）</label><input id="rs_id" value="latest"></div>
+      <div><label>還原到資料夾</label><input id="rs_target"></div></div>
+    <p class="mute small">會還原到新資料夾，不會覆蓋現有檔案。</p>
+    <button class="btn" onclick="doRestore()">開始還原</button> <span id="rsMsg" class="small mute"></span></div>
+</section>
+
+<section data-tab="搬家還原" class="hide">
+  <div class="card"><h2>在新電腦 / 新帳號完整恢復</h2>
+    <ol class="small" style="padding-left:18px;margin:0">
+      <li>新電腦插上備份硬碟，雙擊 <code>BackupApp/Start-Mac.command</code> 或 <code>Start-Windows.cmd</code>（會安裝本 App 並帶入設定）。</li>
+      <li>在「密鑰」輸入 restic 密碼 →「備份版本」頁把 latest 還原到一個資料夾。</li>
+      <li>在下面依序執行：先按「預覽」看會做什麼，確認後再按「執行」。目標已有同名資源時一律略過，不會覆蓋。</li></ol></div>
+  <div class="card">
+    <label>還原出來的資料夾</label><input id="mg_from">
+    <div class="row"><div><label>目標 GitHub 帳號或 org</label><input id="mg_owner"></div>
+      <div><label>目標 Cloudflare Account ID</label><input id="mg_acct"></div></div>
+    <p class="mute small">目標帳號的 token 請在「密鑰」頁的【還原用】欄位輸入（需要寫入權限，用完可刪除）。</p>
+    <table>
+      <tr><td><b>1. 密鑰</b><div class="small mute">匯入備份中的唯讀 token（需有開啟「一起加密備份」）</div></td><td class="mgb" data-t="secrets"></td></tr>
+      <tr><td><b>2. Claude Code</b><div class="small mute">還原 ~/.claude（設定、skills、CLAUDE.md、session）；原有的會先改名保留</div>
+        <label class="chk"><input type="checkbox" id="mg_remap" checked> 依新電腦的家目錄調整 session 路徑</label></td><td class="mgb" data-t="claude"></td></tr>
+      <tr><td><b>3. GitHub</b><div class="small mute">建立私人 repo 並推送所有分支、tag、LFS、wiki</div></td><td class="mgb" data-t="github"></td></tr>
+      <tr><td><b>4. Cloudflare</b><div class="small mute">D1、KV、DNS、R2 自動重建；Workers / Pages 列出手動步驟</div></td><td class="mgb" data-t="cloudflare"></td></tr>
+    </table>
+    <pre id="mgLog" class="hide"></pre></div>
+  <div class="card"><h2>所有 Claude session 的可攜原則</h2>
+    <p class="small mute">寫入 ~/.claude/CLAUDE.md，讓這台電腦上每個 Claude Code session 都遵守「成果一定 push、secret 只記名稱、基礎設施寫成檔案…」等原則。</p>
+    <div id="rulesState" class="small"></div>
+    <button class="btn sec" onclick="rules(true)">套用 / 更新</button> <button class="btn sec" onclick="rules(false)">移除</button></div>
+</section>
+
+<section data-tab="紀錄" class="hide">
+  <div class="card"><div class="row"><select id="logSel" onchange="loadLog()"></select>
+    <button class="btn sec" style="flex:0" onclick="loadLogs()">重新整理</button></div>
+    <pre id="logTxt"></pre></div>
+</section>
+
+<section data-tab="容量估算" class="hide">
+  <div class="card"><h2>需要多大的硬碟？</h2>
+    <p class="mute small">實際查詢 GitHub、Cloudflare 和這台電腦目前的資料量。需先在「密鑰」填好 token。R2 很大時可能要幾分鐘。</p>
+    <button class="btn" id="estBtn" onclick="estimate()">開始估算</button>
+    <div id="est" style="margin-top:12px"></div></div>
+</section>
+</main>
+
+<script>
+const T = new URLSearchParams(location.hash.slice(1)).get('t') || sessionStorage.getItem('t');
+if (T) { sessionStorage.setItem('t', T); history.replaceState(null, '', '/'); }
+const $ = id => document.getElementById(id);
+const SRC = {claude: 'Claude', github: 'GitHub', cloudflare: 'Cloudflare'};
+const CFS = {d1: 'D1', kv: 'KV', dns: 'DNS', workers: 'Workers', pages: 'Pages', r2: 'R2'};
+let S = null, cfgLoaded = false;
+
+async function api(path, body, opts = {}) {
+  const r = await fetch(path, {method: body !== undefined ? 'POST' : 'GET', headers: {'X-Token': T, 'Content-Type': 'application/json', ...(opts.headers || {})},
+    body: body === undefined ? undefined : (opts.raw ? body : JSON.stringify(body))});
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j;
+}
+const fmt = s => s ? new Date(s).toLocaleString('zh-TW', {hour12: false}) : '—';
+const ago = s => { if (!s) return '從未'; const d = (Date.now() - new Date(s)) / 864e5; return d < 1 ? '今天' : Math.floor(d) + ' 天前'; };
+const human = n => { if (n == null) return '—'; const u = ['B','KB','MB','GB','TB']; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + ' ' + u[i]; };
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const dot = st => `<span class="dot ${st || ''}"></span>`;
+const LBL = {ok: '成功', warning: '部分失敗', error: '失敗', running: '執行中'};
+
+// ---- tabs
+const tabs = [...document.querySelectorAll('section')].map(s => s.dataset.tab);
+$('nav').innerHTML = tabs.map(t => `<button data-t="${t}">${t}</button>`).join('');
+function show(t) { document.querySelectorAll('section').forEach(s => s.classList.toggle('hide', s.dataset.tab !== t));
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  if (t === '紀錄') loadLogs(); if (t === '備份版本') loadSnaps(); }
+$('nav').onclick = e => e.target.dataset.t && show(e.target.dataset.t);
+show('總覽');
+
+// ---- state
+async function refresh() {
+  try { S = await api('/api/state'); } catch (e) { $('hdr').textContent = '⚠️ ' + e.message; return; }
+  const st = S.status, run = st.running, c = S.config;
+  $('hdr').innerHTML = run ? `${dot('running')}執行中：${esc(st.current || '')}` : `排程：${esc(S.schedule_text)}`;
+  $('runAll').disabled = run;
+  // banners
+  const b = [];
+  if (!S.disk.present) b.push(`找不到備份硬碟 <b>${esc(c.backup_disk)}</b>，請接上硬碟（或到「設定」修改路徑）。`);
+  if (!S.secrets.restic_password) b.push('尚未設定 restic 密碼，請到「密鑰」設定。');
+  const ex = S.exports[0]; const exDays = ex ? (Date.now() / 1000 - ex.mtime) / 86400 : Infinity;
+  if (exDays > c.claude_export_reminder_days) b.push(`已超過 ${c.claude_export_reminder_days} 天沒有匯入 claude.ai 對話匯出檔。`);
+  $('banners').innerHTML = b.map(x => `<div class="banner">${x}</div>`).join('');
+  // last run
+  const L = st.last_run || {};
+  const du = S.disk.usage;
+  $('last').innerHTML = L.started ? `${dot(run ? 'running' : L.result)}${LBL[run ? 'running' : L.result] || ''}
+    <span class="mute">開始 ${fmt(L.started)}${L.finished ? '，耗時 ' + Math.round((L.seconds || 0) / 60) + ' 分' : ''}</span>
+    ${(L.errors || []).length ? '<ul class="small">' + L.errors.map(e => `<li>${esc(e)}</li>`).join('') + '</ul>' : ''}`
+    : '<span class="mute">尚未執行過</span>';
+  if (du) $('last').innerHTML += `<div class="small mute" style="margin-top:6px">硬碟：已用 ${human(du.used)} / 共 ${human(du.total)}（剩 ${human(du.free)}）</div>`;
+  // source cards
+  $('srcCards').innerHTML = Object.entries(SRC).map(([k, n]) => {
+    const s = st.sources[k] || {}, en = c.sources[k].enabled;
+    const sum = s.summary ? Object.entries(s.summary).map(([a, v]) => `<div class="small">${esc(a)}：${esc(v)}</div>`).join('') : '';
+    return `<div class="card"><h2>${dot(en ? s.last_status : '')}${n}${en ? '' : ' <span class="mute small">（已停用）</span>'}</h2>
+      <div class="small mute">上次成功：${ago(s.last_success)}（${fmt(s.last_success)}）</div>
+      ${s.message ? `<div class="small" style="color:var(--err)">${esc(s.message)}</div>` : ''}
+      <div style="margin:8px 0">${sum}</div>
+      <button class="btn sec" ${run ? 'disabled' : ''} onclick="run(['${k}'])">只備份 ${n}</button></div>`;
+  }).join('');
+  $('exports').innerHTML = S.exports.length ? '已加入：' + S.exports.slice(0, 5).map(e => `${esc(e.name)}（${ago(new Date(e.mtime * 1000))}）`).join('、') : '尚未加入任何匯出檔';
+  // secrets（只在狀態改變時重畫，避免打字時被清掉）
+  const secKey = JSON.stringify(S.secrets);
+  if (secKey !== window._secKey) { window._secKey = secKey; $('secTable').innerHTML = Object.entries(S.secret_labels).map(([k, l]) =>
+    `<tr><td>${S.secrets[k] ? '✅' : '⬜'} ${esc(l)}</td><td><input type="password" id="sec_${k}" placeholder="${S.secrets[k] ? '已設定（輸入新值可更新）' : '尚未設定'}"></td>
+     <td style="width:1%;white-space:nowrap"><button class="btn sec" onclick="setSecret('${k}')">儲存</button></td></tr>`).join(''); }
+  $('rulesState').innerHTML = S.rules_installed ? '✅ 已套用到 ~/.claude/CLAUDE.md' : '⬜ 尚未套用';
+  if (!cfgLoaded) { fillCfg(c); cfgLoaded = true; }
+  estimateView();
+}
+
+function fillCfg(c) {
+  const s = c.schedule;
+  $('s_enabled').checked = s.enabled; $('s_frequency').value = s.frequency; $('s_weekday').value = s.weekday;
+  $('s_day').value = s.day; $('s_hour').value = s.hour; $('s_minute').value = s.minute;
+  $('c_disk').value = c.backup_disk; $('c_staging').value = c.staging; $('c_remind').value = c.claude_export_reminder_days;
+  $('c_extra').value = (c.extra_destinations || []).join('\n'); $('c_secrets').checked = !!c.include_secrets;
+  $('r_weekly').value = c.retention.weekly; $('r_monthly').value = c.retention.monthly;
+  $('claude_en').checked = c.sources.claude.enabled;
+  const g = c.sources.github; $('gh_en').checked = g.enabled; $('gh_user').value = g.user; $('gh_type').value = g.token_type; $('gh_orgs').value = g.orgs.join(', ');
+  const f = c.sources.cloudflare; $('cf_en').checked = f.enabled; $('cf_acct').value = f.account_id;
+  $('cf_svcs').innerHTML = Object.entries(CFS).map(([k, n]) => `<label class="chk" style="flex:0"><input type="checkbox" id="cfs_${k}" ${f.services[k] ? 'checked' : ''}>${n}</label>`).join('');
+  $('rs_target').value = (c.staging.replace(/[\\/]backup-staging$/, '')) + (c.backup_disk.includes('\\') ? '\\backup-restore' : '/backup-restore');
+  if (!$('mg_from').value) $('mg_from').value = $('rs_target').value;
+  freqVis();
+}
+function freqVis() { const f = $('s_frequency').value; $('wdBox').style.display = f === 'weekly' ? '' : 'none'; $('dayBox').style.display = f === 'monthly' ? '' : 'none'; }
+$('s_frequency').onchange = freqVis;
+
+async function saveCfg() {
+  const c = structuredClone(S.config);
+  Object.assign(c.schedule, {enabled: $('s_enabled').checked, frequency: $('s_frequency').value, weekday: +$('s_weekday').value,
+    day: +$('s_day').value, hour: +$('s_hour').value, minute: +$('s_minute').value});
+  c.backup_disk = $('c_disk').value.trim(); c.staging = $('c_staging').value.trim(); c.claude_export_reminder_days = +$('c_remind').value;
+  c.extra_destinations = $('c_extra').value.split('\n').map(x => x.trim()).filter(Boolean); c.include_secrets = $('c_secrets').checked;
+  c.retention = {weekly: +$('r_weekly').value, monthly: +$('r_monthly').value};
+  c.sources.claude.enabled = $('claude_en').checked;
+  Object.assign(c.sources.github, {enabled: $('gh_en').checked, user: $('gh_user').value.trim(), token_type: $('gh_type').value,
+    orgs: $('gh_orgs').value.split(',').map(x => x.trim()).filter(Boolean)});
+  Object.assign(c.sources.cloudflare, {enabled: $('cf_en').checked, account_id: $('cf_acct').value.trim()});
+  Object.keys(CFS).forEach(k => c.sources.cloudflare.services[k] = $('cfs_' + k).checked);
+  try { const r = await api('/api/config', c); $('saveMsg').textContent = '✅ 已儲存，排程：' + r.schedule_text; cfgLoaded = false; refresh(); }
+  catch (e) { $('saveMsg').textContent = '❌ ' + e.message; }
+}
+async function setSecret(k) {
+  const v = $('sec_' + k).value; if (!v && !confirm('留空會刪除這個密鑰，確定？')) return;
+  try { await api('/api/secret', {name: k, value: v}); refresh(); } catch (e) { alert(e.message); }
+}
+async function run(sources) {
+  try { await api('/api/run', {sources: sources || []}); setTimeout(refresh, 800); } catch (e) { alert(e.message); }
+}
+$('exportFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  $('exports').textContent = '上傳中…';
+  try { await api('/api/upload-export', await f.arrayBuffer(), {raw: true, headers: {'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(f.name)}}); }
+  catch (err) { alert(err.message); }
+  e.target.value = ''; refresh();
+};
+async function loadLogs() {
+  const l = await api('/api/logs'); const cur = $('logSel').value;
+  $('logSel').innerHTML = l.map(n => `<option>${n}</option>`).join('') || '<option value="">（尚無紀錄）</option>';
+  if (cur && l.includes(cur)) $('logSel').value = cur; loadLog();
+}
+async function loadLog() { const n = $('logSel').value; $('logTxt').textContent = n ? (await api('/api/log?name=' + encodeURIComponent(n))).text : ''; }
+async function loadSnaps() {
+  $('snaps').textContent = '讀取中…';
+  try { const s = await api('/api/snapshots');
+    $('snaps').innerHTML = s.length ? '<table><tr><th>時間</th><th>ID</th><th>標籤</th><th>主機</th></tr>' +
+      s.reverse().map(x => `<tr><td>${fmt(x.time)}</td><td><code>${x.short_id}</code></td><td>${esc((x.tags || []).join(','))}</td><td>${esc(x.hostname)}</td></tr>`).join('') + '</table>' : '尚無版本';
+  } catch (e) { $('snaps').textContent = '❌ ' + e.message; }
+}
+async function doRestore() {
+  $('rsMsg').textContent = '還原中，請稍候…';
+  try { const r = await api('/api/restore', {snapshot: $('rs_id').value.trim(), target: $('rs_target').value.trim()}); $('rsMsg').textContent = '✅ 已還原到 ' + r.target; }
+  catch (e) { $('rsMsg').textContent = '❌ ' + e.message; }
+}
+document.querySelectorAll('.mgb').forEach(td => { const t = td.dataset.t;
+  td.style.whiteSpace = 'nowrap'; td.style.width = '1%';
+  td.innerHTML = `<button class="btn sec" onclick="migrate('${t}',false)">預覽</button> <button class="btn" onclick="migrate('${t}',true)">執行</button>`; });
+let mgTimer = null;
+async function migrate(task, apply) {
+  if (apply && !confirm('確定要真的執行「' + task + '」嗎？會寫入目標帳號或這台電腦。')) return;
+  try {
+    const r = await api('/api/migrate', {task, apply, from: $('mg_from').value.trim(), owner: $('mg_owner').value.trim(),
+      account: $('mg_acct').value.trim(), remap: $('mg_remap').checked});
+    $('mgLog').classList.remove('hide'); clearInterval(mgTimer);
+    const poll = async () => { const t = (await api('/api/log?name=' + encodeURIComponent(r.log))).text; $('mgLog').textContent = t;
+      if (/===== 結束/.test(t)) clearInterval(mgTimer); };
+    mgTimer = setInterval(poll, 1500); setTimeout(poll, 500);
+  } catch (e) { alert(e.message); }
+}
+async function rules(install) { try { const r = await api('/api/rules', {install}); refresh(); } catch (e) { alert(e.message); } }
+async function estimate() { await api('/api/estimate', {}); refresh(); }
+function estimateView() {
+  const E = S.estimate; $('estBtn').disabled = E.running;
+  if (E.running) { $('est').innerHTML = `${dot('running')}查詢中…`; return; }
+  if (E.error) { $('est').textContent = '❌ ' + E.error; return; }
+  const r = E.result; if (!r) return;
+  $('est').innerHTML = `<table><tr><th>來源</th><th>目前大小</th><th>說明</th></tr>` +
+    r.rows.map(x => `<tr><td>${esc(x.source)}</td><td>${esc(x.human)}</td><td class="small mute">${esc(x.note)}</td></tr>`).join('') +
+    `</table><p>目前合計約 <b>${esc(r.current)}</b>；考量多版本與兩年成長，約需 <b>${esc(r.needed)}</b>。</p>
+    <p style="font-size:16px">建議硬碟：<b>${esc(r.recommended)}</b>（SSD 或 HDD 皆可）</p>
+    <p class="small mute">${esc(r.formula)}${r.unknown.length ? '<br>⚠️ 未計入：' + esc(r.unknown.join('、')) : ''}</p>`;
+}
+refresh(); setInterval(refresh, 3000);
+</script>
+</body>
+</html>
