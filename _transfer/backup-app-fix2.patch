@@ -1,0 +1,167 @@
+From 0fd79129859fb5337d533052f11c9442a60116e4 Mon Sep 17 00:00:00 2001
+From: halid-chen <halid@goodmaji.com>
+Date: Mon, 30 Nov 2026 05:13:14 +0000
+Subject: [PATCH] Redact secret values from logs and reject non-token secrets
+
+- Mask every stored secret value in all log output; the old filter only
+  matched argument names, so a token value could be logged in clear text
+- Strip whitespace and newlines from pasted secrets
+- Refuse values that do not look like a GitHub or Cloudflare API token,
+  so an account password is never passed to a backup tool
+- Find winget-installed rclone as well as restic
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01S9K3dMy9sYSVsEwVDc9hvr
+---
+ backupapp/config.py  |  8 ++++++--
+ backupapp/engine.py  |  7 +++++--
+ backupapp/migrate.py |  3 ++-
+ backupapp/secrets.py | 21 +++++++++++++++++++--
+ backupapp/sources.py | 14 ++++++++++++--
+ 5 files changed, 44 insertions(+), 9 deletions(-)
+
+diff --git a/backupapp/config.py b/backupapp/config.py
+index 56bc602..2d2cca6 100644
+--- a/backupapp/config.py
++++ b/backupapp/config.py
+@@ -97,9 +97,13 @@ def tool_env():
+ 
+ def which(name):
+     found = shutil.which(name, path=tool_env()["PATH"])
+-    if found or name != "restic":
++    if found:
+         return found
+-    return find_restic()
++    if IS_WIN and name in ("restic", "rclone"):
++        pkgs = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Packages"
++        for exe in sorted(pkgs.glob(f"*{name}*/**/{name}*.exe"), reverse=True):
++            return str(exe)
++    return find_restic() if name == "restic" else None
+ 
+ 
+ def find_restic():
+diff --git a/backupapp/engine.py b/backupapp/engine.py
+index c7b7396..233e4b5 100644
+--- a/backupapp/engine.py
++++ b/backupapp/engine.py
+@@ -95,8 +95,9 @@ def restic(args, cfg, log=None, check=False, repo=None):
+     p = subprocess.run([exe, "-r", repo] + args, env=env, capture_output=True, text=True,
+                        encoding="utf-8", errors="replace")
+     if log:
++        from .sources import redact
+         for line in (p.stdout + p.stderr).splitlines()[-20:]:
+-            log("    " + line)
++            log(redact("    " + line))
+     if check and p.returncode != 0:
+         raise RuntimeError(f"restic {args[0]} 失敗：{p.stderr.strip()[-300:]}")
+     return p
+@@ -146,8 +147,10 @@ def run(only=None, trigger="manual"):
+     log_path = LOG_DIR / f"{datetime.now():%Y%m%d-%H%M%S}.log"
+     lf = open(log_path, "w", encoding="utf-8")
+ 
++    from .sources import redact
++
+     def log(msg):
+-        line = f"[{datetime.now():%H:%M:%S}] {msg}"
++        line = redact(f"[{datetime.now():%H:%M:%S}] {msg}")
+         print(line, flush=True)
+         lf.write(line + "\n")
+         lf.flush()
+diff --git a/backupapp/migrate.py b/backupapp/migrate.py
+index 6541676..3f7c416 100644
+--- a/backupapp/migrate.py
++++ b/backupapp/migrate.py
+@@ -26,7 +26,8 @@ class Logger:
+         self.f = open(LOG_DIR / name, "w", encoding="utf-8")
+ 
+     def __call__(self, msg):
+-        line = f"[{datetime.now():%H:%M:%S}] {msg}"
++        from .sources import redact
++        line = redact(f"[{datetime.now():%H:%M:%S}] {msg}")
+         print(line, flush=True)
+         self.f.write(line + "\n")
+         self.f.flush()
+diff --git a/backupapp/secrets.py b/backupapp/secrets.py
+index 5d0c9f1..3a515aa 100644
+--- a/backupapp/secrets.py
++++ b/backupapp/secrets.py
+@@ -24,21 +24,38 @@ except Exception:  # pragma: no cover
+ def get(name):
+     env = os.environ.get("BACKUPAPP_" + name.upper())
+     if env:
+-        return env
++        return env.strip()
+     if keyring is None:
+         return ""
+     try:
+-        return keyring.get_password(SERVICE, name) or ""
++        return (keyring.get_password(SERVICE, name) or "").strip()
+     except Exception:
+         return ""
+ 
+ 
++def all_values():
++    return [v for v in (get(n) for n in NAMES) if len(v) >= 6]
++
++
++def check_format(name, value):
++    """擋下明顯不是 token 的值（例如誤貼成帳號密碼），避免密碼被送到別的服務。"""
++    if name in ("github_token", "restore_github_token") and not value.startswith(("github_pat_", "ghp_")):
++        return "GitHub token 應以 github_pat_ 或 ghp_ 開頭。這看起來不是 token（可能是密碼），請勿使用密碼。"
++    if name in ("cloudflare_token", "restore_cloudflare_token") and (len(value) < 40 or " " in value):
++        return "Cloudflare API token 通常是 40 字元以上；32 字元的是 Account ID、Token ID 或 R2 Key，請改貼 API 代幣本身。"
++    return None
++
++
+ def set(name, value):
+     if name not in NAMES:
+         raise ValueError("unknown secret")
+     if keyring is None:
+         raise RuntimeError("系統密鑰儲存不可用")
++    value = "".join(value.split())          # 去掉貼上時夾帶的空白與換行
+     if value:
++        problem = check_format(name, value)
++        if problem:
++            raise ValueError(problem)
+         keyring.set_password(SERVICE, name, value)
+     else:
+         try:
+diff --git a/backupapp/sources.py b/backupapp/sources.py
+index f9b5709..d4e35f6 100644
+--- a/backupapp/sources.py
++++ b/backupapp/sources.py
+@@ -12,12 +12,19 @@ from . import secrets
+ from .config import HOME, IS_WIN, dir_size, human, rmtree, tool_env, which, write_json
+ 
+ 
++def redact(text):
++    """把所有已知密鑰的值換成 ***，避免寫進紀錄檔。"""
++    for v in secrets.all_values():
++        text = text.replace(v, "***")
++    return text
++
++
+ def _run(cmd, log, **kw):
+-    log("  $ " + " ".join(str(c) for c in cmd if "token" not in str(c).lower()))
++    log(redact("  $ " + " ".join(str(c) for c in cmd)))
+     p = subprocess.run(cmd, env=kw.pop("env", tool_env()), capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", **kw)
+     for line in (p.stdout + p.stderr).splitlines()[-30:]:
+-        log("    " + line)
++        log(redact("    " + line))
+     return p.returncode
+ 
+ 
+@@ -56,6 +63,9 @@ def backup_github(cfg, staging, log):
+     token = secrets.get("github_token")
+     if not token or not gcfg.get("user"):
+         raise RuntimeError("尚未設定 GitHub 帳號或 token")
++    problem = secrets.check_format("github_token", token)
++    if problem:
++        raise RuntimeError(problem + " 請到「密鑰」頁重新設定。")
+     exe = Path(sys.executable).parent / ("github-backup.exe" if IS_WIN else "github-backup")
+     exe = str(exe) if exe.exists() else which("github-backup")
+     if not exe:
+-- 
+2.43.0
+
